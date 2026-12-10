@@ -404,7 +404,13 @@ try {
     await resumed.evaluate(() => window.posgrid.sync.now())
     return (await db.query('SELECT COUNT(*)::int n FROM bills WHERE id=$1', [unsent.id])).rows[0].n === 1
   }, 'Offline bill did not reach the server after the upgrade')
-  await resumed.evaluate(() => window.posgrid.sync.now())
+  await until(async () => {
+    const status = await resumed.evaluate(() => window.posgrid.sync.status())
+    return status.state === 'idle' && status.pending === 0 && status.failed === 0
+  }, 'Counter did not finish clearing its queue')
+  // Read the settled SQLite file after Electron has released its connections.
+  await app.close()
+  app = null
   const replayed = new DatabaseSync(join(profile, 'posgrid.db'), { readOnly: true })
   try {
     assert.equal(replayed.prepare('SELECT COUNT(*) n FROM sync_outbox WHERE ref_id = ?').get(unsent.id).n, 0)
