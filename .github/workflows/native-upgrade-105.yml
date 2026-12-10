@@ -1,0 +1,45 @@
+name: POS Grid 1.0.5 Windows upgrade verification
+on:
+  push:
+    branches: ['qa/native-1.0.5']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fetch v1.0.4 and the unpublished v1.0.5 candidate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Path input -Force | Out-Null
+          curl.exe --fail --silent --show-error --retry 2 --location --output input/v104.exe https://github.com/rehmanarainofficial/posgrid-releases/releases/download/v1.0.4/POS-Grid-1.0.4-Setup.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases" | ConvertFrom-Json
+          $candidate = @($releases | Where-Object { $_.draft -and $_.name -eq 'POS Grid 1.0.5' })
+          if ($candidate.Count -ne 1) { throw 'Expected exactly one unpublished POS Grid 1.0.5 candidate.' }
+          foreach ($name in @('POS-Grid-1.0.5-Setup.exe', 'latest.yml')) {
+            $asset = @($candidate[0].assets | Where-Object { $_.name -eq $name -and $_.state -eq 'uploaded' })
+            if ($asset.Count -ne 1) { throw "Missing candidate asset $name" }
+            curl.exe --fail --silent --show-error --retry 2 --location --header "Authorization: Bearer $env:GH_TOKEN" --header "Accept: application/octet-stream" --output "input/$name" "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset[0].id)"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Install and restart from Settings with synthetic shop data
+        shell: pwsh
+        run: |
+          if (!(Get-Command 7z.exe -ErrorAction SilentlyContinue)) { $env:Path = "C:\Program Files\7-Zip;" + $env:Path }
+          npm.cmd install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.65.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node .qa/native-upgrade-105.mjs
+          exit $LASTEXITCODE
+
