@@ -1,0 +1,48 @@
+name: Publish verified POS Grid 1.0.5
+on:
+  push:
+    branches: ['qa/publish-1.0.5']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - name: Publish the exact draft tested on Windows
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -ne 'rehmanarainofficial/posgrid-releases') { throw 'Wrong release repository' }
+          function GitHub([string[]] $ArgsList) {
+            $result = gh api @ArgsList
+            if ($LASTEXITCODE -ne 0) { throw 'GitHub request failed' }
+            $result | ConvertFrom-Json
+          }
+          $root = "repos/$env:GITHUB_REPOSITORY"
+          $run = GitHub @("$root/actions/runs/48612003133")
+          if ($run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.head_branch -ne 'qa/native-1.0.5' -or $run.head_sha -ne 'd28e94d98c7eb67cff8cf7710c6b9da973b54aca') {
+            throw 'The approved native Windows test must pass first'
+          }
+          $latest = GitHub @("$root/releases/latest")
+          $releases = @(GitHub @("$root/releases", '--paginate'))
+          $draft = @($releases | Where-Object { $_.draft -and $_.name -eq 'POS Grid 1.0.5' })
+          if ($latest.tag_name -ne 'v1.0.4' -or $draft.Count -ne 1) {
+            throw 'Expected POS Grid 1.0.4 latest and exactly one 1.0.5 release draft'
+          }
+          $expected = '{"POS-Grid-1.0.5-Setup.exe":{"digest":"sha256:639f1cf9ad7e59808c95819d4329d3273069b1c187cd21ff0b771f86137d5bc4","bytes":179368371},"POS-Grid-1.0.5-Setup.exe.blockmap":{"digest":"sha256:d932bb9cd259281b7caecd8f8da27467f0c633bbdb8978d9e76ab90461b1ca28","bytes":184236},"latest.yml":{"digest":"sha256:9748c1db6b16c09a832ba73e7a84422de9e57454997ece5dbf85d7a26e982e12","bytes":345}}' | ConvertFrom-Json -AsHashtable
+          if (@($draft[0].assets).Count -ne $expected.Count) { throw 'Unexpected draft asset list' }
+          foreach ($name in $expected.Keys) {
+            $files = @($draft[0].assets | Where-Object { $_.name -ceq $name -and $_.state -eq 'uploaded' })
+            if ($files.Count -ne 1 -or $files[0].size -ne $expected[$name].bytes -or $files[0].digest -cne $expected[$name].digest) {
+              throw "Tested asset mismatch for $name"
+            }
+          }
+          $release = GitHub @('--method', 'PATCH', "$root/releases/$($draft[0].id)", '-f', 'tag_name=v1.0.5', '-f', 'target_commitish=main', '-F', 'draft=false', '-F', 'prerelease=false', '-f', 'make_latest=true')
+          if ($release.draft -or $release.prerelease -or $release.tag_name -ne 'v1.0.5') {
+            throw 'Publication did not return a stable v1.0.5 release'
+          }
+          "Published $($release.html_url)"
