@@ -212,13 +212,17 @@ async function repairBaseline() {
   assert.equal(await fileExists(broken), false, 'The exact published 1.0.9 should show the known missing dependency')
   const seven = join(process.env.ProgramFiles, '7-Zip', '7z.exe')
   const repair = join(input, 'repair')
-  try {
-    await exec(seven, ['x', '-y', '-o' + repair, candidate, 'resources\\api\\node_modules\\*', '-r'], {
-      maxBuffer: 100000, timeout: 180000, windowsHide: true
-    })
-  } catch (e) {
-    if (e.code !== 1 || !/data after the end of archive/i.test(e.stdout + e.stderr)) throw e
-  }
+  // The outer file is an NSIS executable. The verified candidate contains this inner 7z archive.
+  const installer = await readFile(candidate)
+  const archiveOffset = 246625
+  assert.equal(installer.subarray(archiveOffset, archiveOffset + 6).toString('hex'), '377abcaf271c')
+  const payloadSize = 32 + Number(installer.readBigUInt64LE(archiveOffset + 12)) + Number(installer.readBigUInt64LE(archiveOffset + 20))
+  assert.equal(payloadSize, 178450623)
+  const payload = join(input, 'candidate-payload.7z')
+  await writeFile(payload, installer.subarray(archiveOffset, archiveOffset + payloadSize))
+  await exec(seven, ['x', '-y', '-o' + repair, payload, 'resources\\api\\node_modules\\*', '-r'], {
+    maxBuffer: 100000, timeout: 180000, windowsHide: true
+  })
   const source = join(repair, 'resources', 'api', 'node_modules')
   assert.ok(await fileExists(join(source, '@nestjs', 'common', 'decorators', 'index.js')))
   await rename(deps, join(input, 'original-1.0.9-api-dependencies'))
