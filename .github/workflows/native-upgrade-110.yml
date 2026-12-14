@@ -1,0 +1,64 @@
+name: POS Grid 1.0.10 Windows restart verification
+on:
+  push:
+    branches: [codex/qa-native-1.0.10]
+permissions:
+  contents: read
+jobs:
+  windows-restart:
+    if: github.repository == 'rehmanarainofficial/posgrid-releases'
+    runs-on: windows-2025
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [main-pc, counter]
+    permissions:
+      contents: write
+    env:
+      POSGRID_QA_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download published 1.0.9 and the exact 1.0.10 draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -Path input -ItemType Directory -Force | Out-Null
+          $baseline = 'https://github.com/rehmanarainofficial/posgrid-releases/releases/download/v1.0.9/POS-Grid-1.0.9-Setup.exe'
+          curl.exe --fail --silent --show-error --retry 2 --location --output input/POS-Grid-1.0.9-Setup.exe $baseline
+          if ($LASTEXITCODE) { throw 'Could not download the published 1.0.9 installer' }
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Could not read release data' }
+          $draft = @($releases | Where-Object { $_.draft -and $_.tag_name -eq 'v1.0.10' })
+          if ($draft.Count -ne 1) { throw 'Expected an unpublished candidate' }
+          $files = @('POS-Grid-1.0.10-Setup.exe','latest.yml')
+          if ($env:POSGRID_QA_MODE -eq 'main-pc') { $files += 'qa-main-activation.txt' }
+          foreach ($name in $files) {
+            $asset = @($draft[0].assets | Where-Object { $_.name -eq $name -and $_.state -eq 'uploaded' })
+            if ($asset.Count -ne 1) { throw "Missing draft asset $name" }
+            curl.exe --fail --silent --show-error --retry 2 --location --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/octet-stream' --output "input/$name" "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset[0].id)"
+            if ($LASTEXITCODE) { throw "Could not download $name" }
+          }
+      - name: Run Settings restart on a disposable Windows machine
+        shell: pwsh
+        run: |
+          npm.cmd install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.65.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $test = if ($env:POSGRID_QA_MODE -eq 'main-pc') { 'main-pc' } else { 'counter' }
+          node ".qa/$test-upgrade-110.mjs"
+          exit $LASTEXITCODE
+      - name: Save synthetic test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pos-grid-1.0.10-${{ matrix.mode }}
+          path: qa-results/
+          if-no-files-found: ignore
+          retention-days: 7
