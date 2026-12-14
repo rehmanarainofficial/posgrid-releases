@@ -50,8 +50,13 @@ async function sha512(path) {
 async function until(check, reason, timeout = 60_000) {
   const end = Date.now() + timeout
   do {
-    const value = await check()
-    if (value) return value
+    try {
+      const value = await check()
+      if (value) return value
+    } catch (error) {
+      // The upgraded app may be committing its accepted outbox item at the same instant.
+      if (error.code !== 'ERR_SQLITE_ERROR' || ![5, 6].includes(error.errcode)) throw error
+    }
     await delay(250)
   } while (Date.now() < end)
   throw new Error(reason)
@@ -97,7 +102,7 @@ async function closeApp() {
 
 function sqlite(work) {
   const db = new DatabaseSync(dbPath, { readOnly: true })
-  try { return work(db) } finally { db.close() }
+  try { db.exec('PRAGMA busy_timeout = 5000'); return work(db) } finally { db.close() }
 }
 
 function state(key) {
