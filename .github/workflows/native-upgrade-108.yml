@@ -1,0 +1,66 @@
+name: POS Grid 1.0.8 Windows restart verification
+on:
+  push:
+    branches: [codex/qa-native-1.0.8]
+permissions:
+  contents: read
+jobs:
+  windows-restart:
+    if: github.repository == 'rehmanarainofficial/posgrid-releases'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: ['1.0.7', '1.0.6']
+    permissions:
+      contents: write
+    env:
+      POSGRID_BASELINE: ${{ matrix.baseline }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fetch exact Windows setups before publication
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -Path input -ItemType Directory -Force | Out-Null
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Could not read candidate draft' }
+          $draft = @($releases | Where-Object { $_.draft -and $_.tag_name -eq 'v1.0.8' })
+          if ($draft.Count -ne 1) { throw 'Expected one unpublished 1.0.8 candidate' }
+          $names = @('POS-Grid-1.0.8-Setup.exe', 'latest.yml')
+          if ($env:POSGRID_BASELINE -eq '1.0.7') { $names += 'POS-Grid-1.0.7-Setup.exe' }
+          if ($env:POSGRID_BASELINE -eq '1.0.6') {
+            $base = 'https://github.com/rehmanarainofficial/posgrid-releases/releases/download/v1.0.6'
+            & curl.exe --fail --silent --show-error --retry 2 --location --output input/POS-Grid-1.0.6-Setup.exe "$base/POS-Grid-1.0.6-Setup.exe"
+            if ($LASTEXITCODE) { throw 'Failed to download public baseline 1.0.6' }
+          }
+          foreach ($name in $names) {
+            $asset = @($draft[0].assets | Where-Object { $_.name -eq $name -and $_.state -eq 'uploaded' })
+            if ($asset.Count -ne 1) { throw "Missing draft asset $name" }
+            & curl.exe --fail --silent --show-error --retry 2 --location --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/octet-stream' --output "input/$name" "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset[0].id)"
+            if ($LASTEXITCODE) { throw "Failed to download $name" }
+          }
+      - name: Exercise Settings restart and verify old shop data
+        shell: pwsh
+        run: |
+          npm.cmd install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.65.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node .qa/native-upgrade-108.mjs
+          exit $LASTEXITCODE
+      - name: Save synthetic test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pos-grid-1.0.8-from-${{ matrix.baseline }}
+          path: qa-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
