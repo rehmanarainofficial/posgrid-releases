@@ -225,7 +225,7 @@ async function repairBaseline() {
   })
   const source = join(repair, 'resources', 'api', 'node_modules')
   assert.ok(await fileExists(join(source, '@nestjs', 'common', 'decorators', 'index.js')))
-  await rename(deps, join(input, 'original-1.0.9-api-dependencies'))
+  await rename(deps, join(process.env.LOCALAPPDATA, 'pos-grid-qa-original-1.0.9-api-dependencies'))
   await cp(source, deps, { recursive: true })
   console.log('Repaired only the known-broken 1.0.9 API dependencies on this disposable runner. Its Windows app and updater are the published 1.0.9.')
 }
