@@ -119,7 +119,7 @@ function seed() {
 function simulateSynced(bill) {
   withDb(db => {
     db.exec('BEGIN')
-    db.prepare('UPDATE bills SET synced=1 WHERE id=?').run(bill.id)
+    db.prepare('UPDATE bills SET synced=1, approved_by=? WHERE id=?').run(ids.owner, bill.id)
     db.prepare('UPDATE stock_movements SET synced=1 WHERE ref_id=?').run(bill.id)
     db.prepare('UPDATE stock_levels SET qty=9 WHERE variant_id=?').run(ids.red)
     db.prepare('DELETE FROM sync_outbox WHERE ref_id=?').run(bill.id)
@@ -174,11 +174,17 @@ async function sale(page, qty) {
 async function inventoryAndBills(page, bills) {
   await until(async () => (await page.evaluate(() => window.posgrid.sync.status())).pending === 1,
     'The unsynced bill was missing from the POS Grid sync status')
-  return page.evaluate(async ({ bills, colors }) => ({
+  const records = await page.evaluate(async ({ bills, colors }) => ({
     details: await Promise.all(bills.map(id => window.posgrid.billing.get(id))),
     history: await window.posgrid.billing.list({}),
     stock: await window.posgrid.catalog.stockOf(colors),
   }), { bills, colors: [ids.red, ids.black] })
+  for (const detail of records.details) {
+    assert.ok(detail, 'An existing bill could not be opened')
+    // The approvals screen field was retired. The SQL snapshot checks the stored approver.
+    delete detail.approver
+  }
+  return records
 }
 
 const feed = createServer(async (req, res) => {
